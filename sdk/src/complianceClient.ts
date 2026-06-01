@@ -6,8 +6,7 @@ import {
   Address,
   Contract,
   xdr,
-  ScInt,
-  ScSymbol
+  ScInt
 } from 'stellar-sdk';
 import { 
   KYCStatus, 
@@ -20,7 +19,7 @@ import {
   RWASDKError, 
   ErrorCode 
 } from './types';
-import { RWASDKError as RWASDKErrorClass } from './errors';
+import { RWASDKError as RWASDKErrorClass, contractErrorToCode } from './errors';
 
 export class ComplianceClient {
   private server: Server;
@@ -143,7 +142,7 @@ export class ComplianceClient {
       const call = this.contract.call(
         'add_to_blacklist',
         new Address(address),
-        new ScSymbol(reason)
+        xdr.ScVal.scvSymbol(reason)
       );
 
       const transaction = new TransactionBuilder(account, {
@@ -285,7 +284,7 @@ export class ComplianceClient {
         new ScInt(amount, xdr.ScValType.ScvI128)
       );
       
-      return result.result as boolean;
+      return typeof result.result === 'boolean' ? result.result : false;
     } catch (error) {
       throw this.handleError(error);
     }
@@ -305,7 +304,7 @@ export class ComplianceClient {
         new ScInt(amount, xdr.ScValType.ScvI128)
       );
       
-      return result.result as boolean;
+      return typeof result.result === 'boolean' ? result.result : false;
     } catch (error) {
       throw this.handleError(error);
     }
@@ -445,7 +444,7 @@ export class ComplianceClient {
     try {
       // This would query compliance events from the contract
       // For now, return a placeholder implementation
-      throw new Error('getUserComplianceHistory not implemented');
+      throw new RWASDKErrorClass(ErrorCode.CONTRACT_ERROR, 'getUserComplianceHistory not implemented');
     } catch (error) {
       throw this.handleError(error);
     }
@@ -498,57 +497,60 @@ export class ComplianceClient {
   private convertKYCStatusToScVal(kycStatus: KYCStatus): xdr.ScVal {
     // This would convert KYCStatus to ScVal
     // For now, return a placeholder implementation
-    throw new Error('convertKYCStatusToScVal not implemented');
+    throw new RWASDKErrorClass(ErrorCode.CONTRACT_ERROR, 'convertKYCStatusToScVal not implemented');
   }
 
   private convertTransferLimitsToScVal(limits: TransferLimits): xdr.ScVal {
     // This would convert TransferLimits to ScVal
     // For now, return a placeholder implementation
-    throw new Error('convertTransferLimitsToScVal not implemented');
+    throw new RWASDKErrorClass(ErrorCode.CONTRACT_ERROR, 'convertTransferLimitsToScVal not implemented');
   }
 
   private convertComplianceRuleToScVal(rule: ComplianceRule): xdr.ScVal {
     // This would convert ComplianceRule to ScVal
     // For now, return a placeholder implementation
-    throw new Error('convertComplianceRuleToScVal not implemented');
+    throw new RWASDKErrorClass(ErrorCode.CONTRACT_ERROR, 'convertComplianceRuleToScVal not implemented');
   }
 
   private convertScValToKYCStatus(scVal: xdr.ScVal): KYCStatus {
     // This would parse the ScVal returned from the contract
     // For now, return a placeholder implementation
-    throw new Error('convertScValToKYCStatus not implemented');
+    throw new RWASDKErrorClass(ErrorCode.CONTRACT_ERROR, 'convertScValToKYCStatus not implemented');
   }
 
   private convertScValToComplianceRuleArray(scVal: xdr.ScVal): ComplianceRule[] {
     // This would parse the ScVal array returned from the contract
     // For now, return a placeholder implementation
-    throw new Error('convertScValToComplianceRuleArray not implemented');
+    throw new RWASDKErrorClass(ErrorCode.CONTRACT_ERROR, 'convertScValToComplianceRuleArray not implemented');
   }
 
   private async signTransaction(transaction: any, signer: Address): Promise<any> {
     // This would sign the transaction with the signer's key
     // For now, return a placeholder implementation
-    throw new Error('signTransaction not implemented');
+    throw new RWASDKErrorClass(ErrorCode.CONTRACT_ERROR, 'signTransaction not implemented');
   }
 
-  private handleError(error: any): RWASDKErrorClass {
+  private handleError(error: unknown): RWASDKErrorClass {
     if (error instanceof RWASDKErrorClass) {
       return error;
     }
 
-    // Convert different error types to RWASDKError
-    if (error.message?.includes('timeout')) {
-      return new RWASDKErrorClass(ErrorCode.TIMEOUT, error.message);
+    const message = (error && typeof error === 'object' && 'message' in error && typeof (error as Record<string, unknown>).message === 'string')
+      ? (error as Record<string, string>).message
+      : String(error);
+
+    if (message.includes('timeout')) {
+      return new RWASDKErrorClass(ErrorCode.TIMEOUT, message);
     }
 
-    if (error.message?.includes('insufficient')) {
-      return new RWASDKErrorClass(ErrorCode.INSUFFICIENT_BALANCE, error.message);
+    if (message.includes('insufficient')) {
+      return new RWASDKErrorClass(ErrorCode.INSUFFICIENT_BALANCE, message);
     }
 
-    if (error.message?.includes('unauthorized')) {
-      return new RWASDKErrorClass(ErrorCode.UNAUTHORIZED, error.message);
+    if (message.includes('unauthorized')) {
+      return new RWASDKErrorClass(ErrorCode.UNAUTHORIZED, message);
     }
 
-    return new RWASDKErrorClass(ErrorCode.COMPLIANCE_FAILED, error.message);
+    return new RWASDKErrorClass(ErrorCode.COMPLIANCE_FAILED, message);
   }
 }

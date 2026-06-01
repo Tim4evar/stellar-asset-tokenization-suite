@@ -6,8 +6,7 @@ import {
   Address,
   Contract,
   xdr,
-  ScInt,
-  ScSymbol
+  ScInt
 } from 'stellar-sdk';
 import { 
   DividendDistribution, 
@@ -20,7 +19,7 @@ import {
   RWASDKError, 
   ErrorCode 
 } from './types';
-import { RWASDKError as RWASDKErrorClass } from './errors';
+import { RWASDKError as RWASDKErrorClass, contractErrorToCode } from './errors';
 
 export class DividendClient {
   private server: Server;
@@ -50,7 +49,7 @@ export class DividendClient {
       const call = this.contract.call(
         'create_distribution',
         new Address(options.tokenAddress),
-        new ScSymbol(options.currency),
+        xdr.ScVal.scvSymbol(options.currency),
         new ScInt(options.amount, xdr.ScValType.ScvI128),
         new ScInt(Math.floor(options.claimDeadline.getTime() / 1000)),
         metadataScMap
@@ -203,7 +202,7 @@ export class DividendClient {
         new Address(claimer)
       );
       
-      if (result.result === null) {
+      if (result.result == null) {
         return null;
       }
       
@@ -228,7 +227,10 @@ export class DividendClient {
         new Address(claimer)
       );
       
-      return result.result.toString();
+      const val = result.result;
+      if (typeof val === 'string') return val;
+      if (val && typeof val.toString === 'function') return val.toString();
+      return '0';
     } catch (error) {
       throw this.handleError(error);
     }
@@ -344,7 +346,7 @@ export class DividendClient {
     try {
       // This would query dividend claim events from the contract
       // For now, return a placeholder implementation
-      throw new Error('getUserDividendHistory not implemented');
+      throw new RWASDKErrorClass(ErrorCode.CONTRACT_ERROR, 'getUserDividendHistory not implemented');
     } catch (error) {
       throw this.handleError(error);
     }
@@ -379,10 +381,13 @@ export class DividendClient {
   // Private helper methods
 
   private convertMetadataToScMap(metadata: Record<string, string>): xdr.ScMap {
+    if (!metadata || typeof metadata !== 'object') {
+      return new xdr.ScMap({ map: [] });
+    }
     const map = new xdr.ScMap({
       map: Object.entries(metadata).map(([key, value]) => ({
-        key: xdr.ScVal.scvSymbol(new ScSymbol(key)),
-        val: xdr.ScVal.scvSymbol(new ScSymbol(value))
+        key: xdr.ScVal.scvSymbol(key),
+        val: xdr.ScVal.scvSymbol(value)
       }))
     });
     return map;
@@ -391,69 +396,72 @@ export class DividendClient {
   private convertDividendConfigToScVal(config: DividendConfig): xdr.ScVal {
     // This would convert DividendConfig to ScVal
     // For now, return a placeholder implementation
-    throw new Error('convertDividendConfigToScVal not implemented');
+    throw new RWASDKErrorClass(ErrorCode.CONTRACT_ERROR, 'convertDividendConfigToScVal not implemented');
   }
 
   private convertScValToDistribution(scVal: xdr.ScVal): DividendDistribution {
     // This would parse the ScVal returned from the contract
     // For now, return a placeholder implementation
-    throw new Error('convertScValToDistribution not implemented');
+    throw new RWASDKErrorClass(ErrorCode.CONTRACT_ERROR, 'convertScValToDistribution not implemented');
   }
 
   private convertScValToDistributionArray(scVal: xdr.ScVal): DividendDistribution[] {
     // This would parse the ScVal array returned from the contract
     // For now, return a placeholder implementation
-    throw new Error('convertScValToDistributionArray not implemented');
+    throw new RWASDKErrorClass(ErrorCode.CONTRACT_ERROR, 'convertScValToDistributionArray not implemented');
   }
 
   private convertScValToClaimInfo(scVal: xdr.ScVal): ClaimInfo {
     // This would parse the ScVal returned from the contract
     // For now, return a placeholder implementation
-    throw new Error('convertScValToClaimInfo not implemented');
+    throw new RWASDKErrorClass(ErrorCode.CONTRACT_ERROR, 'convertScValToClaimInfo not implemented');
   }
 
   private extractDistributionId(resultMetaXdr: string): number {
     // This would extract the distribution ID from transaction result
     // For now, return a placeholder implementation
-    throw new Error('extractDistributionId not implemented');
+    throw new RWASDKErrorClass(ErrorCode.CONTRACT_ERROR, 'extractDistributionId not implemented');
   }
 
   private extractClaimedAmount(resultMetaXdr: string): string {
     // This would extract the claimed amount from transaction result
     // For now, return a placeholder implementation
-    throw new Error('extractClaimedAmount not implemented');
+    throw new RWASDKErrorClass(ErrorCode.CONTRACT_ERROR, 'extractClaimedAmount not implemented');
   }
 
   private extractClaimedAmounts(resultMetaXdr: string): string[] {
     // This would extract the claimed amounts from transaction result
     // For now, return a placeholder implementation
-    throw new Error('extractClaimedAmounts not implemented');
+    throw new RWASDKErrorClass(ErrorCode.CONTRACT_ERROR, 'extractClaimedAmounts not implemented');
   }
 
   private async signTransaction(transaction: any, signer: Address): Promise<any> {
     // This would sign the transaction with the signer's key
     // For now, return a placeholder implementation
-    throw new Error('signTransaction not implemented');
+    throw new RWASDKErrorClass(ErrorCode.CONTRACT_ERROR, 'signTransaction not implemented');
   }
 
-  private handleError(error: any): RWASDKErrorClass {
+  private handleError(error: unknown): RWASDKErrorClass {
     if (error instanceof RWASDKErrorClass) {
       return error;
     }
 
-    // Convert different error types to RWASDKError
-    if (error.message?.includes('timeout')) {
-      return new RWASDKErrorClass(ErrorCode.TIMEOUT, error.message);
+    const message = (error && typeof error === 'object' && 'message' in error && typeof (error as Record<string, unknown>).message === 'string')
+      ? (error as Record<string, string>).message
+      : String(error);
+
+    if (message.includes('timeout')) {
+      return new RWASDKErrorClass(ErrorCode.TIMEOUT, message);
     }
 
-    if (error.message?.includes('insufficient')) {
-      return new RWASDKErrorClass(ErrorCode.INSUFFICIENT_BALANCE, error.message);
+    if (message.includes('insufficient')) {
+      return new RWASDKErrorClass(ErrorCode.INSUFFICIENT_BALANCE, message);
     }
 
-    if (error.message?.includes('unauthorized')) {
-      return new RWASDKErrorClass(ErrorCode.UNAUTHORIZED, error.message);
+    if (message.includes('unauthorized')) {
+      return new RWASDKErrorClass(ErrorCode.UNAUTHORIZED, message);
     }
 
-    return new RWASDKErrorClass(ErrorCode.CONTRACT_ERROR, error.message);
+    return new RWASDKErrorClass(ErrorCode.CONTRACT_ERROR, message);
   }
 }

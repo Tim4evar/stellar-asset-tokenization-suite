@@ -12,6 +12,9 @@ import {
   scValToNative
 } from '@stellar/stellar-sdk';
 
+import { RWASDKError, InvalidParametersError } from './errors';
+import { ErrorCode } from './types';
+
 export enum AssetClass {
   RealEstate = 0,
   Commodity = 1,
@@ -171,7 +174,7 @@ export class AssetFactory {
     // Validate purity grade
     const validGrades = ['999', '995', '990', '750'];
     if (!validGrades.includes(commodityConfig.purity_grade)) {
-      throw new Error('Invalid purity grade. Must be one of: ' + validGrades.join(', '));
+      throw new InvalidParametersError('Invalid purity grade. Must be one of: ' + validGrades.join(', '));
     }
 
     // Create commodity specific metadata
@@ -212,13 +215,13 @@ export class AssetFactory {
     // Validate due date is in future
     const currentTime = Math.floor(Date.now() / 1000);
     if (invoiceData.due_date <= currentTime) {
-      throw new Error('Due date must be in future');
+      throw new InvalidParametersError('Due date must be in future');
     }
 
     // Validate credit rating
     const validRatings = ['AAA', 'AA', 'A', 'BBB', 'BB', 'B', 'CCC'];
     if (!validRatings.includes(invoiceData.credit_rating)) {
-      throw new Error('Invalid credit rating. Must be one of: ' + validRatings.join(', '));
+      throw new InvalidParametersError('Invalid credit rating. Must be one of: ' + validRatings.join(', '));
     }
 
     // Create invoice specific metadata
@@ -262,7 +265,7 @@ export class AssetFactory {
     // Validate regulation framework
     const validFrameworks = ['REG_D', 'REG_S', 'RULE_144', 'REG_A+'];
     if (!validFrameworks.includes(regulationFramework)) {
-      throw new Error('Invalid regulation framework. Must be one of: ' + validFrameworks.join(', '));
+      throw new InvalidParametersError('Invalid regulation framework. Must be one of: ' + validFrameworks.join(', '));
     }
 
     // Update compliance rules for securities
@@ -283,7 +286,7 @@ export class AssetFactory {
     const config: AssetConfig = {
       ...baseConfig,
       asset_class: AssetClass.Security,
-      compliance_rules,
+      compliance_rules: complianceRules,
       metadata
     };
 
@@ -299,16 +302,14 @@ export class AssetFactory {
   /**
    * Get standard configuration template for an asset class
    */
-  getAssetClassTemplate(assetClass: AssetClass): AssetConfig {
-    const baseTemplate: Omit<AssetConfig, 'name' | 'symbol' | 'total_supply'> = {
+  getAssetClassTemplate(assetClass: AssetClass): Omit<AssetConfig, 'name' | 'symbol' | 'total_supply'> {
+    return {
       decimals: 18,
       asset_class: assetClass,
       compliance_rules: this.getDefaultComplianceRules(assetClass),
       dividend_schedule: this.getDefaultDividendSchedule(assetClass),
       metadata: {}
     };
-
-    return baseTemplate as AssetConfig;
   }
 
   /**
@@ -354,7 +355,8 @@ export class AssetFactory {
       }
 
       const registry = scValToNative(result.val);
-      return Object.values(registry).map((asset: any) => ({
+      if (!registry || typeof registry !== 'object') return [];
+      return Object.values(registry).map((asset: Record<string, any>) => ({
         symbol: asset.symbol,
         name: asset.name,
         asset_class: asset.asset_class,
@@ -396,16 +398,21 @@ export class AssetFactory {
   ): Promise<any> {
     const account = await this.server.getAccount(signer.publicKey());
     
-    const configScVal = nativeToScVal(config, {
-      type: {
-        [AssetClass.RealEstate]: 'AssetConfig',
-        [AssetClass.Commodity]: 'AssetConfig',
-        [AssetClass.Invoice]: 'AssetConfig',
-        [AssetClass.Security]: 'AssetConfig',
-        [AssetClass.Art]: 'AssetConfig',
-        [AssetClass.CarbonCredit]: 'AssetConfig'
-      }[config.asset_class]
-    });
+    const typeMap: Record<AssetClass, string> = {
+      [AssetClass.RealEstate]: 'AssetConfig',
+      [AssetClass.Commodity]: 'AssetConfig',
+      [AssetClass.Invoice]: 'AssetConfig',
+      [AssetClass.Security]: 'AssetConfig',
+      [AssetClass.Art]: 'AssetConfig',
+      [AssetClass.CarbonCredit]: 'AssetConfig'
+    };
+
+    const assetType = typeMap[config.asset_class];
+    if (!assetType) {
+      throw new Error(`Unknown asset class: ${config.asset_class}`);
+    }
+
+    const configScVal = nativeToScVal(config, { type: assetType });
 
     return new TransactionBuilder(account, {
       fee: '100',
@@ -435,7 +442,7 @@ export class AssetFactory {
     const result = await this.server.sendTransaction(transaction);
     
     if (result.status === 'ERROR') {
-      throw new Error(`Transaction failed: ${result.errorResult}`);
+      throw new RWASDKError(ErrorCode.TRANSACTION_FAILED, `Transaction failed: ${result.errorResult}`);
     }
 
     // Wait for transaction confirmation
@@ -444,7 +451,7 @@ export class AssetFactory {
     if (txResult.status === SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
       return txResult;
     } else {
-      throw new Error(`Transaction not successful: ${txResult.status}`);
+      throw new RWASDKError(ErrorCode.TRANSACTION_FAILED, `Transaction not successful: ${txResult.status}`);
     }
   }
 

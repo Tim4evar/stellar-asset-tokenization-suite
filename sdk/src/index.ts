@@ -7,6 +7,8 @@ import { MarketClient } from './marketClient';
 import { ComplianceClient } from './complianceClient';
 import { CustodyClient } from './custody';
 import { CustodyMonitoring } from './custodyMonitoring';
+import { InvalidParametersError, RWASDKError } from './errors';
+import { ErrorCode } from './types';
 
 // Type exports
 export * from './types';
@@ -50,7 +52,11 @@ export class StellarRWASDK {
     this.config = config;
     
     // Initialize all clients
-    this.assetFactory = new AssetFactory(config);
+    this.assetFactory = new AssetFactory(
+      config.stellar.serverUrl,
+      config.contracts.assetFactory,
+      config.stellar.passphrase
+    );
     this.complianceClient = new ComplianceClient(config);
     this.dividendClient = new DividendClient(config);
     this.marketClient = new MarketClient(config);
@@ -82,7 +88,11 @@ export class StellarRWASDK {
     this.config = { ...this.config, ...newConfig };
     
     // Reinitialize clients with new config
-    this.assetFactory = new AssetFactory(this.config);
+    this.assetFactory = new AssetFactory(
+      this.config.stellar.serverUrl,
+      this.config.contracts.assetFactory,
+      this.config.stellar.passphrase
+    );
     this.complianceClient = new ComplianceClient(this.config);
     this.dividendClient = new DividendClient(this.config);
     this.marketClient = new MarketClient(this.config);
@@ -115,7 +125,7 @@ export class StellarRWASDK {
         protocolVersion: network.protocolVersion
       };
     } catch (error) {
-      throw new Error(`Failed to get network info: ${error.message}`);
+      throw new RWASDKError(ErrorCode.NETWORK_ERROR, `Failed to get network info: ${error.message}`);
     }
   }
 
@@ -124,23 +134,23 @@ export class StellarRWASDK {
    */
   validateConfig(): void {
     if (!this.config.stellar) {
-      throw new Error('Stellar configuration is required');
+      throw new InvalidParametersError('Stellar configuration is required');
     }
 
     if (!this.config.stellar.network) {
-      throw new Error('Stellar network is required');
+      throw new InvalidParametersError('Stellar network is required');
     }
 
     if (!this.config.stellar.serverUrl) {
-      throw new Error('Stellar server URL is required');
+      throw new InvalidParametersError('Stellar server URL is required');
     }
 
     if (!this.config.stellar.passphrase) {
-      throw new Error('Stellar passphrase is required');
+      throw new InvalidParametersError('Stellar passphrase is required');
     }
 
     if (!this.config.contracts) {
-      throw new Error('Contracts configuration is required');
+      throw new InvalidParametersError('Contracts configuration is required');
     }
 
     const requiredContracts = [
@@ -153,7 +163,7 @@ export class StellarRWASDK {
 
     for (const contract of requiredContracts) {
       if (!this.config.contracts[contract]) {
-        throw new Error(`${contract} contract address is required`);
+        throw new InvalidParametersError(`${contract} contract address is required`);
       }
     }
   }
@@ -214,7 +224,7 @@ export class StellarRWASDK {
         marketHash
       };
     } catch (error) {
-      throw new Error(`Complete deployment failed: ${error.message}`);
+      throw new RWASDKError(ErrorCode.CONTRACT_ERROR, `Complete deployment failed: ${error.message}`);
     }
   }
 
@@ -236,9 +246,9 @@ export class StellarRWASDK {
     try {
       // This would aggregate data from all contracts
       // For now, return a placeholder implementation
-      throw new Error('getUserPortfolio not implemented');
+      throw new RWASDKError(ErrorCode.CONTRACT_ERROR, 'getUserPortfolio not implemented');
     } catch (error) {
-      throw new Error(`Failed to get user portfolio: ${error.message}`);
+      throw new RWASDKError(ErrorCode.CONTRACT_ERROR, `Failed to get user portfolio: ${error.message}`);
     }
   }
 
@@ -258,9 +268,9 @@ export class StellarRWASDK {
     try {
       // This would aggregate data from all contracts
       // For now, return a placeholder implementation
-      throw new Error('getPlatformStats not implemented');
+      throw new RWASDKError(ErrorCode.CONTRACT_ERROR, 'getPlatformStats not implemented');
     } catch (error) {
-      throw new Error(`Failed to get platform stats: ${error.message}`);
+      throw new RWASDKError(ErrorCode.CONTRACT_ERROR, `Failed to get platform stats: ${error.message}`);
     }
   }
 }
@@ -343,16 +353,26 @@ export function createStellarRWASDK(
 // Utility functions
 export function isValidAddress(address: string): boolean {
   try {
-    new (require('stellar-sdk')).Address(address);
+    const { Address: StellarAddress } = require('stellar-sdk');
+    new StellarAddress(address);
     return true;
   } catch {
     return false;
   }
 }
 
+function safeBigInt(value: string | number): bigint {
+  try {
+    const str = typeof value === 'number' ? Math.floor(value).toString() : value;
+    return BigInt(str);
+  } catch {
+    return 0n;
+  }
+}
+
 export function formatAmount(amount: string | number, decimals: number = 18): string {
-  const num = typeof amount === 'string' ? BigInt(amount) : BigInt(amount);
-  const divisor = BigInt(10 ** decimals);
+  const num = safeBigInt(amount);
+  const divisor = safeBigInt(10) ** safeBigInt(decimals);
   const whole = num / divisor;
   const fractional = num % divisor;
   
@@ -368,9 +388,9 @@ export function formatAmount(amount: string | number, decimals: number = 18): st
 
 export function parseAmount(amount: string, decimals: number = 18): string {
   const [whole, fractional = ''] = amount.split('.');
-  const wholeBigInt = BigInt(whole);
-  const fractionalBigInt = fractional ? BigInt(fractional.padEnd(decimals, '0').slice(0, decimals)) : 0n;
-  const divisor = BigInt(10 ** decimals);
+  const wholeBigInt = safeBigInt(whole.replace(/[^0-9-]/g, '') || '0');
+  const fractionalBigInt = fractional ? safeBigInt(fractional.padEnd(decimals, '0').slice(0, decimals)) : 0n;
+  const divisor = safeBigInt(10) ** safeBigInt(decimals);
   
   return (wholeBigInt * divisor + fractionalBigInt).toString();
 }
